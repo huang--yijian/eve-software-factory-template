@@ -7,7 +7,13 @@ import {
   type GitHubIssueEvent,
   type GitHubPullRequestEvent,
 } from "eve/channels/github";
-import { FACTORY_BRANCH_PREFIX, FACTORY_LABEL } from "../constants.js";
+import { pullRequestClosed } from "../console/events.js";
+import { pushEvents } from "../console/push.js";
+import {
+  FACTORY_BRANCH_PREFIX,
+  FACTORY_LABEL,
+  FACTORY_REPO,
+} from "../constants.js";
 import {
   stampAutonomous,
   stampIssueIntake,
@@ -243,6 +249,35 @@ export const onIssue = async (
   };
 };
 
+/** Pushes the close of a pull request to the console; a failed push is logged and dropped. */
+const reportPullRequestClosed = (
+  ctx: GitHubInboundContext,
+  pullRequest: GitHubPullRequestEvent
+): Promise<boolean> => {
+  const raw = pullRequest.raw as {
+    merged?: unknown;
+    merged_by?: { login?: unknown } | null;
+    pull_request?: {
+      merged?: unknown;
+      merged_by?: { login?: unknown } | null;
+    };
+  };
+  const pr = raw.pull_request ?? raw;
+  const mergedBy = pr.merged_by?.login;
+  return pushEvents(
+    pullRequestClosed(
+      {
+        deliveryId: ctx.delivery.id,
+        merged: pr.merged === true,
+        mergedBy: typeof mergedBy === "string" ? mergedBy : undefined,
+        pullRequest: pullRequest.pullRequestNumber,
+      },
+      FACTORY_REPO,
+      new Date()
+    )
+  );
+};
+
 /**
  * A pull request opened by a person: dispatches a summary-only run. Bot-opened
  * pull requests, the factory's own included, are skipped.
@@ -256,11 +291,17 @@ export const onIssue = async (
  *
  * @returns The run to start, or null to acknowledge the event without one.
  */
-export const onPullRequest = (
+export const onPullRequest = async (
   ctx: GitHubInboundContext,
   pullRequest: GitHubPullRequestEvent
-): GitHubInboundResult =>
-  pullRequest.action === "opened" && ctx.sender.type !== "Bot"
+): Promise<GitHubInboundResult> => {
+  if (pullRequest.action === "closed") {
+    // Tells the console the pull request is done. No session starts: a closed
+    // pull request needs no model turn, only its run's status.
+    await reportPullRequestClosed(ctx, pullRequest);
+    return null;
+  }
+  return pullRequest.action === "opened" && ctx.sender.type !== "Bot"
     ? {
         auth: stampSummary(
           defaultGitHubAuth(ctx),
@@ -269,3 +310,4 @@ export const onPullRequest = (
         context: [PR_SUMMARY_TASK],
       }
     : null;
+};

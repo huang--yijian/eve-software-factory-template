@@ -1,4 +1,7 @@
 import { githubChannel } from "eve/channels/github";
+import { pullRequestRegistered } from "../lib/console/events.js";
+import { pushEvents } from "../lib/console/push.js";
+import { FACTORY_REPO } from "../lib/constants.js";
 import { resolveBotName } from "../lib/github/bot-name.js";
 import { checkoutForTurn, isCheckoutSandbox } from "../lib/github/checkout.js";
 import { githubCredentials } from "../lib/github/credentials.js";
@@ -60,6 +63,10 @@ import { mintChannelToken } from "../lib/github/lease.js";
  *   Because that makes a stranger's text the run's input, the run is stamped
  *   summary-only: the approval policies let it read and comment on that one
  *   pull request and deny it everything else, stations included.
+ * - A closed pull request dispatches nothing: `onPullRequest` reports it to
+ *   the console (merged is shipped, otherwise abandoned), and `turn.started`
+ *   links each pull-request session to its pull request so the console can
+ *   find the run. Both are no-ops without `CONSOLE_INGEST_URL`.
  * - `onCheckSuite` is the red-CI fix loop, scoped to the factory's own work:
  *   it dispatches only when a suite completes with a failure conclusion on a
  *   pull request whose head branch carries the factory prefix, so a person's
@@ -96,6 +103,19 @@ export default githubChannel({
         await ctx.channel.thread.react("eyes");
       } catch (error) {
         console.warn("[factory] GitHub reaction failed:", error);
+      }
+      // Links this session to its pull request in the console, so closing
+      // the pull request can finish the run. Never throws.
+      const { pullRequestNumber } = ctx.channel.state;
+      if (typeof pullRequestNumber === "number") {
+        await pushEvents(
+          pullRequestRegistered(
+            ctx.session.id,
+            pullRequestNumber,
+            FACTORY_REPO,
+            new Date()
+          )
+        );
       }
       try {
         const sandbox = await ctx.getSandbox();

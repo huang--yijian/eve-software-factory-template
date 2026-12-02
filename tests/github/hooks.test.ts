@@ -455,8 +455,8 @@ describe("onPullRequest: the summary comment", () => {
   const pullRequest = (action: string) =>
     ({ action, headSha: "abc", pullRequestNumber: 34, raw: {} }) as never;
 
-  test("a pull request opened by anyone dispatches a summary-only run on that pull request", () => {
-    const result = onPullRequest(context().ctx, pullRequest("opened"));
+  test("a pull request opened by anyone dispatches a summary-only run on that pull request", async () => {
+    const result = await onPullRequest(context().ctx, pullRequest("opened"));
     expect(result?.context).toEqual([PR_SUMMARY_TASK]);
     expect(isSummaryOnly(result?.auth ?? null)).toBe(true);
     expect(isTrusted(result?.auth ?? null)).toBe(false);
@@ -464,8 +464,9 @@ describe("onPullRequest: the summary comment", () => {
     expect(result?.auth?.principalId).toBe(AUTONOMOUS_PRINCIPAL);
   });
 
-  test("whatever the pull request says, that run can only read and comment on it", () => {
-    const auth = onPullRequest(context().ctx, pullRequest("opened"))?.auth;
+  test("whatever the pull request says, that run can only read and comment on it", async () => {
+    const auth = (await onPullRequest(context().ctx, pullRequest("opened")))
+      ?.auth;
     expect(can(auth, "pr", "diff", "34")).toBe("not-applicable");
     expect(can(auth, "pr", "comment", "34", "--body", "Summary")).toBe(
       "not-applicable"
@@ -499,19 +500,87 @@ describe("onPullRequest: the summary comment", () => {
     ).toBe("denied");
   });
 
-  test("bot-opened pull requests and other actions dispatch nothing", () => {
+  test("bot-opened pull requests and other actions dispatch nothing", async () => {
     expect(
-      onPullRequest(context({ senderType: "Bot" }).ctx, pullRequest("opened"))
+      await onPullRequest(
+        context({ senderType: "Bot" }).ctx,
+        pullRequest("opened")
+      )
     ).toBeNull();
     for (const action of [
       "synchronize",
-      "closed",
       "reopened",
       "edited",
       "ready_for_review",
     ]) {
-      expect(onPullRequest(context().ctx, pullRequest(action))).toBeNull();
+      expect(
+        await onPullRequest(context().ctx, pullRequest(action))
+      ).toBeNull();
     }
+  });
+});
+
+describe("onPullRequest: a closed pull request", () => {
+  const closed = (raw: Record<string, unknown>) =>
+    ({
+      action: "closed",
+      headSha: "abc",
+      pullRequestNumber: 34,
+      raw,
+    }) as never;
+  const pushed = () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("CONSOLE_INGEST_URL", "https://console.test/api/ingest/events");
+    return fetchMock;
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  test("reports a merge to the console as shipped and starts no session", async () => {
+    const fetchMock = pushed();
+    const result = await onPullRequest(
+      context().ctx,
+      closed({ pull_request: { merged: true, merged_by: { login: "octo" } } })
+    );
+    expect(result).toBeNull();
+    const [, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      { body: string },
+    ];
+    const [event] = JSON.parse(init.body).events;
+    expect(event).toMatchObject({
+      item: { key: "pull_request:34" },
+      source: { pullRequest: 34 },
+      state: { kind: "shipped", mergedBy: "octo", pr: 34 },
+      type: "item.state",
+    });
+    expect(event.id).toContain("delivery-1");
+  });
+
+  test("reports a close without a merge as abandoned", async () => {
+    const fetchMock = pushed();
+    await onPullRequest(
+      context().ctx,
+      closed({ pull_request: { merged: false } })
+    );
+    const [, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      { body: string },
+    ];
+    expect(JSON.parse(init.body).events[0].state).toEqual({
+      kind: "abandoned",
+      pr: 34,
+    });
+  });
+
+  test("still dispatches nothing when the console is not configured", async () => {
+    vi.stubEnv("CONSOLE_INGEST_URL", "");
+    expect(
+      await onPullRequest(context().ctx, closed({ merged: true }))
+    ).toBeNull();
   });
 });
 

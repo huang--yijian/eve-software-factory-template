@@ -379,3 +379,70 @@ export const sessionEnded = (
     },
   ];
 };
+
+/**
+ * Links a session to the pull request it works on. The console remembers the
+ * link in its event ledger (`source.pullRequest`), which is how a later
+ * close of that pull request finds the run, since only the session knows its
+ * own id.
+ */
+export const pullRequestRegistered = (
+  sessionId: string,
+  pullRequest: number,
+  repo: string,
+  at: Date
+): ConsoleEvent[] => {
+  const identity: Identity = { repo, rootSessionId: sessionId };
+  return [
+    {
+      ...envelope(
+        identity,
+        `pr-registered:${sessionId}`,
+        String(pullRequest),
+        at
+      ),
+      actor: "conductor",
+      source: { pullRequest },
+      text: `Working on pull request #${pullRequest}`,
+      type: "log",
+      who: FOREMAN,
+    },
+  ];
+};
+
+/**
+ * A pull request closed: merged is shipped, closed without merging is
+ * abandoned. It names no session; the console applies it to the run last
+ * linked to that pull request (`pullRequestRegistered`) and drops it when
+ * none was.
+ */
+export const pullRequestClosed = (
+  input: {
+    readonly deliveryId: string;
+    readonly mergedBy?: string;
+    readonly merged: boolean;
+    readonly pullRequest: number;
+  },
+  repo: string,
+  at: Date
+): ConsoleEvent[] => {
+  const { deliveryId, merged, mergedBy, pullRequest } = input;
+  const identity: Identity = {
+    repo,
+    rootSessionId: `pull_request:${pullRequest}`,
+    title: `Pull request #${pullRequest}`,
+  };
+  return [
+    {
+      ...envelope(identity, `pr-closed:${deliveryId}`, "state", at),
+      source: { pullRequest },
+      state: merged
+        ? { kind: "shipped", mergedBy: mergedBy ?? "unknown", pr: pullRequest }
+        : { kind: "abandoned", pr: pullRequest },
+      text: merged
+        ? `Pull request #${pullRequest} merged`
+        : `Pull request #${pullRequest} closed without merging`,
+      type: "item.state",
+    },
+  ];
+};

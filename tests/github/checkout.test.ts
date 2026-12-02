@@ -457,6 +457,7 @@ describe("the channel's turn.started handler is the factory's own, not eve's bui
       thread: { react: (emoji: string) => Promise<void> };
     };
     getSandbox: () => Promise<object>;
+    session: { id: string };
   }
   type TurnStarted = (event: unknown, ctx: TurnContext) => Promise<void>;
 
@@ -494,6 +495,7 @@ describe("the channel's turn.started handler is the factory's own, not eve's bui
         },
       },
       getSandbox: async () => options.sandbox ?? sandbox,
+      session: { id: "session-1" },
     };
     return { ctx, reactions, steps };
   };
@@ -513,6 +515,28 @@ describe("the channel's turn.started handler is the factory's own, not eve's bui
   afterEach(() => {
     vi.restoreAllMocks();
     connect.getToken.mockClear();
+  });
+
+  test("a pull request turn links its session to the pull request in the console", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("CONSOLE_INGEST_URL", "https://console.test/api/ingest/events");
+    try {
+      const handler = await turnStarted();
+      const { ctx } = turn({ pullRequestNumber: 34 }, { respond: fetched });
+      await handler({}, ctx);
+      const [, init] = fetchMock.mock.calls[0] as unknown as [
+        string,
+        { body: string },
+      ];
+      expect(JSON.parse(init.body).events[0]).toMatchObject({
+        item: { key: "session-1" },
+        source: { pullRequest: 34 },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   test("it reacts, checks the repository out under a read-only lease that is taken off again, and records where the checkout is and its commit", async () => {

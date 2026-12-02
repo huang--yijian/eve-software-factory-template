@@ -5,6 +5,8 @@ import {
   interactionOpened,
   interactionSettled,
   modelCallSettled,
+  pullRequestClosed,
+  pullRequestRegistered,
   sessionEnded,
   sessionStarted,
   workspaceHandle,
@@ -248,5 +250,38 @@ describe("session end", () => {
     );
     expect(new Set(out.map((e) => e.id)).size).toBe(out.length);
     expect(out[0]).toMatchObject({ item: { requester: "intake", title: "T" } });
+  });
+});
+
+describe("pull request registry", () => {
+  test("registering links the session to its pull request through the event source", () => {
+    const [log] = pullRequestRegistered("s1", 12, repo, at);
+    expect(log).toMatchObject({
+      item: { key: "s1" },
+      source: { pullRequest: 12 },
+      type: "log",
+    });
+    expect(log?.id).toBe("pr-registered:s1:12");
+  });
+
+  test("a merge is shipped by whoever merged it, anything else abandoned", () => {
+    const [merged] = pullRequestClosed(
+      { deliveryId: "d1", merged: true, mergedBy: "octo", pullRequest: 12 },
+      repo,
+      at
+    );
+    expect(merged).toMatchObject({
+      item: { key: "pull_request:12" },
+      source: { pullRequest: 12 },
+      state: { kind: "shipped", mergedBy: "octo", pr: 12 },
+      type: "item.state",
+    });
+    const [dropped] = pullRequestClosed(
+      { deliveryId: "d2", merged: false, pullRequest: 12 },
+      repo,
+      at
+    );
+    expect(dropped?.state).toEqual({ kind: "abandoned", pr: 12 });
+    expect(merged?.id).not.toBe(dropped?.id);
   });
 });
