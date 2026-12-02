@@ -114,6 +114,40 @@ describe("root-session scoping", () => {
     );
     expect(cost).toMatchObject({ item: { key: "s1" }, type: "cost", usd: 0.5 });
   });
+
+  test.each([
+    ["a number", 0.25],
+    ["a numeric string", "0.25"],
+  ])("reads the Gateway cost from providerMetadata as %s", (_, raw) => {
+    const [cost] = modelCallSettled(
+      ev({
+        idempotencyKey: "m2",
+        outcome: "completed",
+        providerMetadata: { gateway: { cost: raw } },
+        scope: root,
+        usage: { inputTokens: 10, outputTokens: 5 },
+      }),
+      repo,
+      at
+    );
+    expect(cost).toMatchObject({ type: "cost", usd: 0.25 });
+  });
+
+  test("emits nothing when the Gateway reports no cost", () => {
+    expect(
+      modelCallSettled(
+        ev({
+          idempotencyKey: "m3",
+          outcome: "completed",
+          providerMetadata: { gateway: { generationId: "g1" } },
+          scope: root,
+          usage: { inputTokens: 10, outputTokens: 5 },
+        }),
+        repo,
+        at
+      )
+    ).toEqual([]);
+  });
 });
 
 describe("stations", () => {
