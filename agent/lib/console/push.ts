@@ -20,6 +20,8 @@ export interface ConsoleEvent {
     readonly title: string;
   };
   readonly n: number;
+  /** Where the event came from; `pushEvents` fills it in when absent. */
+  readonly source?: Readonly<Record<string, unknown>>;
   readonly type: string;
   readonly workspace: {
     readonly handle: string;
@@ -32,6 +34,33 @@ export interface ConsoleEvent {
 export const PUSH_TIMEOUT_MS = 10_000;
 export const PUSH_ATTEMPTS = 3;
 const RETRY_BASE_MS = 500;
+
+export const AGENT_NAME = "eve-software-factory";
+
+/**
+ * Describes this deployment for the console's `source` column: the Vercel
+ * deployment, agent name, and (when the event concerns one) the station.
+ * Empty values are left out.
+ */
+export const sourceOf = (
+  event: Pick<ConsoleEvent, "source"> & { readonly station?: unknown }
+): Record<string, unknown> => {
+  const { env } = process;
+  const fields: Record<string, unknown> = {
+    agent: AGENT_NAME,
+    deploymentId: env.VERCEL_DEPLOYMENT_ID,
+    deploymentUrl: env.VERCEL_URL,
+    environment: env.VERCEL_ENV,
+    gitSha: env.VERCEL_GIT_COMMIT_SHA,
+    projectId: env.VERCEL_PROJECT_ID,
+    region: env.VERCEL_REGION,
+    station: event.station,
+    ...event.source,
+  };
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, v]) => v !== undefined && v !== "")
+  );
+};
 
 export interface PushDeps {
   readonly fetch?: typeof fetch;
@@ -65,7 +94,9 @@ export const pushEvents = async (
   }
   const doFetch = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? wait;
-  const body = JSON.stringify({ events });
+  const body = JSON.stringify({
+    events: events.map((event) => ({ ...event, source: sourceOf(event) })),
+  });
 
   for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt += 1) {
     // Attempts are sequential on purpose: each waits out a backoff first.

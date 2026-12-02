@@ -220,6 +220,24 @@ export const callSettled = (
   return [];
 };
 
+/**
+ * eve's `usage` carries tokens only: its `costUsd` is declared but never
+ * filled. The spend is the AI Gateway's `providerMetadata.gateway.cost`,
+ * which eve keeps (number or numeric string) even when content capture is off.
+ */
+const modelCostUsd = (
+  event: InstrumentationEvent<"model.call.settled"> & { outcome: "completed" }
+): number | undefined => {
+  const gateway = (
+    event.providerMetadata as { gateway?: { cost?: unknown } } | undefined
+  )?.gateway;
+  const raw = gateway?.cost ?? event.usage.costUsd;
+  const usd = typeof raw === "string" ? Number(raw) : raw;
+  return typeof usd === "number" && Number.isFinite(usd) && usd > 0
+    ? usd
+    : undefined;
+};
+
 export const modelCallSettled = (
   event: InstrumentationEvent<"model.call.settled">,
   repo: string,
@@ -228,8 +246,8 @@ export const modelCallSettled = (
   if (event.outcome !== "completed") {
     return [];
   }
-  const usd = event.usage.costUsd;
-  if (!(typeof usd === "number" && usd > 0)) {
+  const usd = modelCostUsd(event);
+  if (usd === undefined) {
     return [];
   }
   const identity: Identity = { repo, rootSessionId: event.scope.rootSessionId };

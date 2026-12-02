@@ -36,9 +36,34 @@ describe("pushEvents", () => {
     expect(ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("http://console.test/api/ingest/events");
-    expect(JSON.parse(init.body as string)).toEqual({ events: [event] });
+    expect(JSON.parse(init.body as string)).toEqual({
+      events: [{ ...event, source: { agent: "eve-software-factory" } }],
+    });
     expect(init.headers).toEqual({ "content-type": "application/json" });
     expect(init.redirect).toBe("error");
+  });
+
+  test("tags each event with its Vercel deployment and station", async () => {
+    vi.stubEnv("VERCEL_DEPLOYMENT_ID", "dpl_abc");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("VERCEL_REGION", "");
+    const fetchMock = vi.fn().mockResolvedValue(res(200));
+    await pushEvents(
+      [
+        { ...event, id: "s1", station: "analyst" },
+        { ...event, id: "s2", source: { agent: "custom" } },
+      ],
+      { fetch: fetchMock, sleep: noSleep }
+    );
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const sent = JSON.parse(init.body as string).events;
+    expect(sent[0].source).toEqual({
+      agent: "eve-software-factory",
+      deploymentId: "dpl_abc",
+      environment: "production",
+      station: "analyst",
+    });
+    expect(sent[1].source).toMatchObject({ agent: "custom" });
   });
 
   test("is a no-op without configuration or without events", async () => {
