@@ -23,15 +23,36 @@ const seed = (name: string, script: string): string[] => {
 };
 
 /**
+ * The GitHub CLI release the sandboxes run.
+ *
+ * @remarks
+ * Pinned because the Ubuntu archive's `gh` is too old for the flags the
+ * factory relies on (`gh pr checks --json` needs 2.50 or newer). The sha256
+ * is that of `gh_<version>_linux_amd64.tar.gz` in the release's own
+ * `checksums.txt`; bump both together.
+ */
+export const GH_VERSION = "2.106.0";
+export const GH_LINUX_AMD64_SHA256 =
+  "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033";
+
+/**
  * The shell script that sets up a factory sandbox.
  * {@link installFactoryTooling} says what it installs and checks.
  */
 export const INSTALL_SCRIPT = [
   "set -e",
   'if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo -n"; fi',
-  `if [ ! -x ${GH_BINARY} ]; then`,
-  "  $SUDO apt-get update",
-  "  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y gh",
+  `GH_VERSION=${GH_VERSION}`,
+  `GH_SHA256=${GH_LINUX_AMD64_SHA256}`,
+  `if ! ${GH_BINARY} --version 2>/dev/null | grep -q "^gh version $GH_VERSION "; then`,
+  '  [ "$(uname -m)" = x86_64 ] || { echo "the pinned gh build is linux amd64 only, not $(uname -m)" >&2; exit 1; }',
+  "  command -v curl >/dev/null 2>&1 || { echo 'curl is needed to download gh' >&2; exit 1; }",
+  '  GH_TMP="$(mktemp -d)"',
+  `  curl -fsSL -o "$GH_TMP/gh.tar.gz" "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_\${GH_VERSION}_linux_amd64.tar.gz"`,
+  '  echo "$GH_SHA256  $GH_TMP/gh.tar.gz" | sha256sum -c -',
+  '  tar -xzf "$GH_TMP/gh.tar.gz" -C "$GH_TMP"',
+  `  $SUDO install -m 0755 "$GH_TMP/gh_\${GH_VERSION}_linux_amd64/bin/gh" ${GH_BINARY}`,
+  '  rm -rf "$GH_TMP"',
   "fi",
   "command -v pnpm >/dev/null 2>&1 || npm install -g pnpm@12.21.0 || $SUDO npm install -g pnpm@12.21.0",
   `[ -x ${GH_BINARY} ] || { echo 'the GitHub CLI is missing at ${GH_BINARY}' >&2; exit 1; }`,
@@ -67,8 +88,9 @@ export const FACTORY_TOOLING_VERSION = createHash("sha256")
  * Runs in a sandbox's `prepare` callback, once per template snapshot, never
  * per session.
  *
- * - `gh` comes from the image's own package archive (Ubuntu), signed and
- *   verified by apt. git already ships in the image.
+ * - `gh` is the pinned release {@link GH_VERSION}, downloaded from GitHub
+ *   and checked against its sha256 before it is installed at `/usr/bin/gh`.
+ *   git already ships in the image.
  * - pnpm is installed when the image lacks it, because the documented
  *   `FACTORY_SETUP_COMMAND` is `pnpm install`.
  * - The `gh` and `git` wrappers (`shims.ts`) are written to
