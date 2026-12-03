@@ -4,6 +4,7 @@ import {
   callSettled,
   interactionOpened,
   interactionSettled,
+  memoOfCall,
   modelCallSettled,
   pullRequestClosed,
   pullRequestRegistered,
@@ -317,5 +318,51 @@ describe("pull request registry", () => {
     );
     expect(dropped?.state).toEqual({ kind: "abandoned", pr: 12 });
     expect(merged?.id).not.toBe(dropped?.id);
+  });
+});
+
+describe("pull request creation", () => {
+  const url = "https://github.com/acme/widgets/pull/18";
+  const create = memoOfCall({
+    input: { command: 'gh pr create --draft --title "T" --body "B"' },
+    toolName: "bash",
+  });
+  const settled = (output: unknown, scope = root, outcome = "completed") =>
+    callSettled(
+      ev({ idempotencyKey: "b1", outcome, output, scope }),
+      create,
+      repo,
+      at
+    );
+
+  test("only a bash call running gh pr create is remembered as one", () => {
+    expect(create).toEqual({ pullRequestCreate: true, toolName: "bash" });
+    expect(
+      memoOfCall({ input: { command: "git push" }, toolName: "bash" })
+    ).toEqual({ toolName: "bash" });
+    expect(
+      memoOfCall({ input: { command: "gh pr create" }, toolName: "other" })
+    ).toEqual({ toolName: "other" });
+    expect(memoOfCall({ input: undefined, toolName: "bash" })).toEqual({
+      toolName: "bash",
+    });
+  });
+
+  test("the URL gh printed is reported on the root session, with its number", () => {
+    const [log] = settled({ exitCode: 0, stdout: `${url}\n` });
+    expect(log).toMatchObject({
+      item: { key: "s1" },
+      source: { pullRequest: 18, pullRequestUrl: url },
+      type: "log",
+    });
+    expect(log?.id).toBe("b1:pr");
+  });
+
+  test("a failed command, output without a URL, or a subagent reports nothing", () => {
+    expect(settled({ exitCode: 1, stdout: `${url}\n` })).toEqual([]);
+    expect(settled({ exitCode: 0, stdout: "no url here" })).toEqual([]);
+    expect(settled(undefined)).toEqual([]);
+    expect(settled({ exitCode: 0, stdout: url }, child)).toEqual([]);
+    expect(settled({ exitCode: 0, stdout: url }, root, "failed")).toEqual([]);
   });
 });

@@ -101,8 +101,57 @@ const envelope = (
 
 /** What `call.requested` leaves for its `call.settled`, which carries no tool name. */
 export interface CallMemo {
+  /** Set when the call is a `bash` command that runs `gh pr create`. */
+  readonly pullRequestCreate?: true;
   readonly toolName: string;
 }
+
+const GH_PR_CREATE = /\bgh\s+pr\s+create\b/;
+const PULL_REQUEST_URL =
+  /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?![\w/])/;
+
+/**
+ * The memo `call.requested` leaves: the tool name, and whether the call is
+ * the Foreman opening a pull request (a `bash` call running `gh pr create`),
+ * so its `call.settled` is known to carry the new pull request's URL.
+ * Needs the trace policy to record inputs.
+ */
+export const memoOfCall = (
+  event: Pick<InstrumentationEvent<"call.requested">, "input" | "toolName">
+): CallMemo => {
+  const { input } = event;
+  const command =
+    input && typeof input === "object"
+      ? (input as { command?: unknown }).command
+      : undefined;
+  return event.toolName === "bash" &&
+    typeof command === "string" &&
+    GH_PR_CREATE.test(command)
+    ? { pullRequestCreate: true, toolName: event.toolName }
+    : { toolName: event.toolName };
+};
+
+/**
+ * The pull request URL a successful `gh pr create` printed, or undefined for
+ * a failed command or output without one. Needs the trace policy to record
+ * outputs.
+ */
+export const pullRequestFromOutput = (
+  output: unknown
+): { readonly number: number; readonly url: string } | undefined => {
+  if (!output || typeof output !== "object") {
+    return undefined;
+  }
+  const { exitCode, stdout } = output as {
+    exitCode?: unknown;
+    stdout?: unknown;
+  };
+  if (exitCode !== 0 || typeof stdout !== "string") {
+    return undefined;
+  }
+  const [url, digits] = stdout.match(PULL_REQUEST_URL) ?? [];
+  return url && digits ? { number: Number(digits), url } : undefined;
+};
 
 export const isRootScope = (scope: {
   rootSessionId: string;
@@ -237,6 +286,26 @@ export const callSettled = (
         who: station,
       },
     ];
+  }
+  if (memo.pullRequestCreate && ok) {
+    const pullRequest = pullRequestFromOutput(event.output);
+    return pullRequest
+      ? [
+          {
+            ...envelope(identity, event.idempotencyKey, "pr", at),
+            actor: "conductor",
+            // `pullRequestUrl` fills the work item's output PR; `pullRequest`
+            // also links the session so closing the PR finishes the run.
+            source: {
+              pullRequest: pullRequest.number,
+              pullRequestUrl: pullRequest.url,
+            },
+            text: `Opened pull request #${pullRequest.number}`,
+            type: "log",
+            who: FOREMAN,
+          },
+        ]
+      : [];
   }
   if (LOGGED_TOOLS.has(memo.toolName)) {
     return [

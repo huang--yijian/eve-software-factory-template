@@ -5,6 +5,7 @@ import {
   callSettled,
   interactionOpened,
   interactionSettled,
+  memoOfCall,
   modelCallSettled,
   sessionEnded,
   sessionStarted,
@@ -24,9 +25,10 @@ import { FACTORY_REPO } from "#lib/constants.js";
  * fail a turn. Without `CONSOLE_INGEST_URL`, this file does
  * nothing.
  *
- * No `tracePolicy` is set: the handlers read only identifiers, outcomes, tool
- * names, and a few prompts the console shows (an approval's request text), so
- * this file asks for no content beyond what the policy already allows.
+ * The trace policy records call inputs and outputs, but only to find the pull
+ * request the Foreman opens (`gh pr create` and the URL it prints). Otherwise
+ * the handlers read identifiers, outcomes, tool names, and a few prompts the
+ * console shows (an approval's request text).
  */
 const memoOf = (value: unknown): CallMemo | undefined =>
   value &&
@@ -38,7 +40,7 @@ const memoOf = (value: unknown): CallMemo | undefined =>
 export default defineInstrumentation({
   events: {
     "call.requested": async (event, ctx) => {
-      ctx.state.set({ toolName: event.toolName });
+      ctx.state.set({ ...memoOfCall(event) });
       await pushEvents(callRequested(event, FACTORY_REPO, new Date()));
     },
     "call.settled": async (event, ctx) => {
@@ -67,4 +69,8 @@ export default defineInstrumentation({
       await pushEvents(sessionStarted(event, FACTORY_REPO, new Date()));
     },
   },
+  // Recorded content stays in this process: the handlers read only the
+  // command of a `bash` call (is it `gh pr create`?) and that call's output
+  // (the new pull request's URL), and forward nothing else of either.
+  tracePolicy: () => ({ emit: true, recordInputs: true, recordOutputs: true }),
 });
