@@ -18,6 +18,8 @@ import {
 } from "#lib/github/repo-sandbox.js";
 import {
   FACTORY_TOOLING_VERSION,
+  GH_LINUX_AMD64_SHA256,
+  GH_VERSION,
   installFactoryTooling,
 } from "#lib/github/tooling.js";
 
@@ -484,7 +486,10 @@ describe("sandbox tooling", () => {
     const [run] = steps;
     const script = run?.kind === "run" ? run.command : "";
     expect(script.startsWith("set -e\n")).toBe(true);
-    expect(script).toContain("apt-get install -y gh");
+    expect(script).toContain(`GH_VERSION=${GH_VERSION}`);
+    expect(script).toContain(`GH_SHA256=${GH_LINUX_AMD64_SHA256}`);
+    expect(script).toContain("sha256sum -c -");
+    expect(script).not.toContain("apt-get install -y gh");
     expect(script).toContain("npm install -g pnpm@12.21.0");
     expect(script).toContain("[ -x /usr/bin/gh ]");
     expect(script).toContain("[ -x /usr/bin/git ]");
